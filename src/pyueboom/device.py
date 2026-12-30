@@ -110,6 +110,13 @@ class UEBoom:
             return self._state.battery_level
         return None
 
+    @property
+    def external_power(self) -> bool | None:
+        """Whether the speaker is on external power (advertisements only)."""
+        if self._advertisement is not None:
+            return self._advertisement.external_power
+        return None
+
     def register_callback(self, callback: Callable[[], None]) -> Callable[[], None]:
         """Call ``callback`` whenever the state changes; returns an unsubscribe function."""
         self._callbacks.append(callback)

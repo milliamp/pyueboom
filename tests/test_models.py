@@ -31,6 +31,17 @@ def test_advertisement_on() -> None:
     assert adv.speaker_address == "C0:28:8D:00:11:22"
 
 
+@pytest.mark.parametrize(("byte2", "external_power"), [(0x64, False), (0xE4, True)])
+def test_advertisement_external_power_flag(byte2: int, external_power: bool) -> None:
+    # Captured 2026-12-30: byte 2 is 0xE4 on the charger at 100 %, 0x64 unplugged.
+    data = bytearray(ADV_STANDBY)
+    data[2] = byte2
+    adv = UEBoomAdvertisement.from_manufacturer_data({0x0003: bytes(data)})
+    assert adv is not None
+    assert adv.battery_level == 100
+    assert adv.external_power is external_power
+
+
 def test_advertisement_standby() -> None:
     adv = UEBoomAdvertisement.from_manufacturer_data({0x0003: ADV_STANDBY})
     assert adv is not None

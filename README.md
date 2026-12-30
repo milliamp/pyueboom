@@ -59,6 +59,7 @@ boom.set_ble_device_and_advertisement_data(ble_device, advertisement_data)
     boom.is_on,
     boom.audio_connected,
     boom.battery_level,
+    boom.external_power,
 )  # decoded from manufacturer data, no connection needed
 ```
 
@@ -69,7 +70,13 @@ boom.set_ble_device_and_advertisement_data(ble_device, advertisement_data)
 | Power | **Write Request** (not Write Command) to `c6d6dc0d-07f5-47ef-9b59-630622b01fd3`: 6-byte host MAC + `01` (on) / `02` (off). On power-on the speaker connects A2DP to that host, or to its last host if the MAC is all zeros. |
 | State | Read `4356a21c-a599-4b94-a1c8-4b91fca02a9a`: `0x00` standby, any other value on. Bit `0x40` is set while the speaker has an audio (A2DP) connection (`0x20` = on, not connected; `0x40`/`0x60` = connected). |
 | Battery | Standard Battery Level `0x2A19`. |
-| Advertisement | Manufacturer data, company `0x0003`: byte 2 battery %, byte 4 power state, bytes 6–11 last host (standby) or zeros (on), bytes 12–17 speaker address. |
+| Advertisement | Manufacturer data, company `0x0003`: byte 2 battery % in bits 0–6 and external power in bit 7 (see below), byte 4 power state, bytes 6–11 last host (standby) or zeros (on), bytes 12–17 speaker address. |
+
+The advertised battery % is coarse (it can still say 100 when `0x2A19` reads 98). Bit 7 of byte 2 is set while
+the speaker is on USB power. With a full battery on the charger it clears for about a second every 4–11 s while
+the charger tops up, so debounce it before showing it as "plugged in". The standard Battery Power State
+characteristic `0x2A1A` reads `01` while the battery is charging and `00` otherwise (on a full battery on the
+charger it pulses to `01` for those same seconds).
 
 ### Why there is a raw ATT transport
 

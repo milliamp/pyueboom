@@ -25,6 +25,14 @@ COLOR_CHAR_UUID = "54f7f292-7ebb-4267-83c2-8e6ee7e881ff"
 #: Bluetooth SIG company identifier used in UE BOOM manufacturer data.
 MANUFACTURER_ID = 0x0003
 
+#: Battery percent bits of advertisement byte 2.
+BATTERY_LEVEL_MASK = 0x7F
+
+#: Set in advertisement byte 2 while the speaker is on external (USB) power.
+#: On a full battery it clears for about a second every 4-11 s while the
+#: charger tops up; it stays set while the battery is charging.
+EXTERNAL_POWER_FLAG = 0x80
+
 #: Host MAC used when none is given; the speaker then reconnects to its last host.
 ZERO_MAC = "00:00:00:00:00:00"
 

@@ -7,7 +7,14 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from .const import AUDIO_CONNECTED_FLAG, MANUFACTURER_ID, PowerCommand, PowerState
+from .const import (
+    AUDIO_CONNECTED_FLAG,
+    BATTERY_LEVEL_MASK,
+    EXTERNAL_POWER_FLAG,
+    MANUFACTURER_ID,
+    PowerCommand,
+    PowerState,
+)
 
 
 def normalize_mac(mac: str) -> str:
@@ -41,11 +48,15 @@ class UEBoomAdvertisement:
               |     |     |            speaker address
               |     |     last host while in standby, zeros while on
               |     power state (see PowerState)
-              battery percent
+              battery percent (bits 0-6) + external power flag (bit 7)
+
+    The advertised percent is coarse: it can read 100 while the Battery Level
+    characteristic already reports 98.
     """
 
     raw: bytes
     battery_level: int
+    external_power: bool
     power_state: int
     last_host: str | None
     speaker_address: str
@@ -71,7 +82,8 @@ class UEBoomAdvertisement:
         last_host = data[6:12]
         return cls(
             raw=bytes(data),
-            battery_level=data[2],
+            battery_level=data[2] & BATTERY_LEVEL_MASK,
+            external_power=bool(data[2] & EXTERNAL_POWER_FLAG),
             power_state=data[4],
             last_host=None if not any(last_host) else _mac_from_bytes(last_host),
             speaker_address=_mac_from_bytes(data[12:18]),

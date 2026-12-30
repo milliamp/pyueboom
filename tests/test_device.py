@@ -127,7 +127,16 @@ def test_advertisement_callback() -> None:
     boom.set_ble_device_and_advertisement_data(device, on)  # unchanged -> no callback
     assert boom.is_on is True
     assert boom.battery_level == 100
+    assert boom.external_power is False
     assert fired == [1]
+
+    charging = SimpleNamespace(
+        manufacturer_data={3: bytes.fromhex("0110e4004002000000000000c0288d00112228")}
+    )
+    boom.set_ble_device_and_advertisement_data(device, charging)
+    assert boom.battery_level == 100
+    assert boom.external_power is True
+    assert fired == [1, 1]
 
 
 def test_choose_mode() -> None:
