@@ -12,9 +12,6 @@ implemented.
 from __future__ import annotations
 
 import asyncio
-import ctypes
-import ctypes.util
-import errno
 import socket
 import struct
 import sys
@@ -27,6 +24,7 @@ from .exceptions import AttError, CharacteristicMissingError, UEBoomConnectionEr
 ATT_CID = 4
 BDADDR_LE_PUBLIC = 1
 BDADDR_LE_RANDOM = 2
+ANY_ADAPTER = "00:00:00:00:00:00"
 
 OP_ERROR_RSP = 0x01
 OP_READ_BY_TYPE_REQ = 0x08
@@ -82,35 +80,6 @@ def parse_characteristic_declarations(pdu: bytes) -> Iterator[Characteristic]:
         yield Characteristic(handle, props, value_handle, uuid_from_le_bytes(entry[5:]))
 
 
-class _SockaddrL2(ctypes.Structure):
-    _fields_ = [
-        ("l2_family", ctypes.c_ushort),
-        ("l2_psm", ctypes.c_ushort),
-        ("l2_bdaddr", ctypes.c_ubyte * 6),
-        ("l2_cid", ctypes.c_ushort),
-        ("l2_bdaddr_type", ctypes.c_ubyte),
-    ]
-
-
-def _sockaddr(mac: str, addr_type: int) -> _SockaddrL2:
-    addr = _SockaddrL2()
-    addr.l2_family = socket.AF_BLUETOOTH
-    addr.l2_bdaddr = (ctypes.c_ubyte * 6)(*bytes.fromhex(mac.replace(":", ""))[::-1])
-    addr.l2_cid = ATT_CID
-    addr.l2_bdaddr_type = addr_type
-    return addr
-
-
-_libc: ctypes.CDLL | None = None
-
-
-def _get_libc() -> ctypes.CDLL:
-    global _libc
-    if _libc is None:
-        _libc = ctypes.CDLL(ctypes.util.find_library("c") or None, use_errno=True)
-    return _libc
-
-
 class AttClient:
     """Connect to a peripheral's LE ATT channel and issue simple requests."""
 
@@ -141,37 +110,26 @@ class AttClient:
         """Open the ATT channel."""
         if not is_supported():
             raise UEBoomConnectionError("Raw Bluetooth sockets need Linux")
-        libc = _get_libc()
         sock = socket.socket(socket.AF_BLUETOOTH, socket.SOCK_SEQPACKET, socket.BTPROTO_L2CAP)
         try:
             sock.setblocking(False)
-            local = _sockaddr(self.adapter_address or "00:00:00:00:00:00", BDADDR_LE_PUBLIC)
-            if libc.bind(sock.fileno(), ctypes.byref(local), ctypes.sizeof(local)) != 0:
-                err = ctypes.get_errno()
-                raise OSError(err, f"bind: {errno.errorcode.get(err, err)}")
-            remote = _sockaddr(self.address, self.addr_type)
-            if libc.connect(sock.fileno(), ctypes.byref(remote), ctypes.sizeof(remote)) != 0:
-                err = ctypes.get_errno()
-                if err != errno.EINPROGRESS:
-                    raise OSError(err, f"connect: {errno.errorcode.get(err, err)}")
-                await self._wait_writable(sock)
-                err = sock.getsockopt(socket.SOL_SOCKET, socket.SO_ERROR)
-                if err:
-                    raise OSError(err, f"connect: {errno.errorcode.get(err, err)}")
-        except (OSError, TimeoutError) as ex:
+            # L2CAP addresses are (address, PSM, CID, address type). A fixed
+            # channel such as ATT is selected by its CID, with PSM 0.
+            sock.bind((self.adapter_address or ANY_ADAPTER, 0, ATT_CID, BDADDR_LE_PUBLIC))
+            async with asyncio.timeout(self.timeout):
+                await asyncio.get_running_loop().sock_connect(
+                    sock, (self.address, 0, ATT_CID, self.addr_type)
+                )
+        except TimeoutError as ex:
+            sock.close()
+            raise UEBoomConnectionError(f"LE connect to {self.address} timed out") from ex
+        except OSError as ex:
             sock.close()
             raise UEBoomConnectionError(f"LE connect to {self.address} failed: {ex}") from ex
+        except BaseException:
+            sock.close()
+            raise
         self._sock = sock
-
-    async def _wait_writable(self, sock: socket.socket) -> None:
-        loop = asyncio.get_running_loop()
-        fut: asyncio.Future[None] = loop.create_future()
-        loop.add_writer(sock.fileno(), lambda: fut.done() or fut.set_result(None))
-        try:
-            async with asyncio.timeout(self.timeout):
-                await fut
-        finally:
-            loop.remove_writer(sock.fileno())
 
     def close(self) -> None:
         """Close the ATT channel."""
@@ -198,7 +156,10 @@ class AttClient:
                         if rsp[0] == OP_HANDLE_VALUE_NTF:
                             continue
                         break
-            except (OSError, TimeoutError) as ex:
+            except TimeoutError as ex:
+                self.close()
+                raise UEBoomConnectionError(f"ATT request to {self.address} timed out") from ex
+            except OSError as ex:
                 self.close()
                 raise UEBoomConnectionError(f"ATT request failed: {ex}") from ex
         if rsp[0] == OP_ERROR_RSP:

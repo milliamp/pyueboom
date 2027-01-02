@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 from contextlib import AbstractAsyncContextManager
@@ -11,7 +12,9 @@ from . import att
 from .exceptions import CharacteristicMissingError, UEBoomConnectionError
 
 if TYPE_CHECKING:
+    from bleak.backends.characteristic import BleakGATTCharacteristic
     from bleak.backends.device import BLEDevice
+    from bleak_retry_connector import BleakClientWithServiceCache
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -81,7 +84,7 @@ class _BleakConnection(AbstractAsyncContextManager["_BleakConnection"]):
     def __init__(self, ble_device: BLEDevice, timeout: float) -> None:
         self._ble_device = ble_device
         self._timeout = timeout
-        self._client = None
+        self._client: BleakClientWithServiceCache | None = None
 
     async def __aenter__(self) -> _BleakConnection:
         from bleak.exc import BleakError
@@ -94,17 +97,32 @@ class _BleakConnection(AbstractAsyncContextManager["_BleakConnection"]):
                 self._ble_device.name or self._ble_device.address,
                 max_attempts=3,
             )
-        except (BleakError, TimeoutError) as ex:
+        except TimeoutError as ex:
+            raise UEBoomConnectionError("BLE connect timed out") from ex
+        except BleakError as ex:
             raise UEBoomConnectionError(f"BLE connect failed: {ex}") from ex
         return self
 
     async def __aexit__(self, *exc: object) -> None:
-        if self._client is not None:
-            await self._client.disconnect()
+        from bleak.exc import BleakError
 
-    def _char(self, char_uuid: str):
-        assert self._client is not None
-        char = self._client.services.get_characteristic(char_uuid)
+        if self._client is None:
+            return
+        # The operation already succeeded or failed by now, so a failing
+        # disconnect must not replace its result.
+        try:
+            async with asyncio.timeout(self._timeout):
+                await self._client.disconnect()
+        except (BleakError, TimeoutError) as ex:
+            _LOGGER.debug("%s: disconnect failed: %r", self._ble_device.address, ex)
+
+    def _connected(self) -> BleakClientWithServiceCache:
+        if self._client is None:
+            raise UEBoomConnectionError("Not connected")
+        return self._client
+
+    def _char(self, char_uuid: str) -> BleakGATTCharacteristic:
+        char = self._connected().services.get_characteristic(char_uuid)
         if char is None:
             raise CharacteristicMissingError(char_uuid)
         return char
@@ -113,7 +131,10 @@ class _BleakConnection(AbstractAsyncContextManager["_BleakConnection"]):
         from bleak.exc import BleakError
 
         try:
-            return bytes(await self._client.read_gatt_char(self._char(char_uuid)))
+            async with asyncio.timeout(self._timeout):
+                return bytes(await self._connected().read_gatt_char(self._char(char_uuid)))
+        except TimeoutError as ex:
+            raise UEBoomConnectionError("BLE read timed out") from ex
         except BleakError as ex:
             raise UEBoomConnectionError(str(ex)) from ex
 
@@ -121,7 +142,10 @@ class _BleakConnection(AbstractAsyncContextManager["_BleakConnection"]):
         from bleak.exc import BleakError
 
         try:
-            await self._client.write_gatt_char(self._char(char_uuid), data, response=True)
+            async with asyncio.timeout(self._timeout):
+                await self._connected().write_gatt_char(self._char(char_uuid), data, response=True)
+        except TimeoutError as ex:
+            raise UEBoomConnectionError("BLE write timed out") from ex
         except BleakError as ex:
             raise UEBoomConnectionError(str(ex)) from ex
 

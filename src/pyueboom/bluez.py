@@ -8,6 +8,9 @@ lost its connection after the audio server restarted.
 
 from __future__ import annotations
 
+import asyncio
+from typing import Any
+
 from .exceptions import UEBoomConnectionError, UEBoomError
 from .models import normalize_mac
 
@@ -15,13 +18,22 @@ BLUEZ = "org.bluez"
 DEVICE_IFACE = "org.bluez.Device1"
 PROPS_IFACE = "org.freedesktop.DBus.Properties"
 
+#: Seconds to wait for BlueZ. Connecting audio pages the speaker, which is slow.
+CALL_TIMEOUT = 30.0
+
 
 def device_path(address: str, adapter: str = "hci0") -> str:
     """BlueZ object path for ``address`` on ``adapter``."""
     return f"/org/bluez/{adapter}/dev_{normalize_mac(address).replace(':', '_')}"
 
 
-async def _call(path: str, interface: str, member: str, signature: str = "", body=None):
+async def _call(
+    path: str,
+    interface: str,
+    member: str,
+    signature: str = "",
+    body: list[Any] | None = None,
+) -> list[Any]:
     try:
         from dbus_fast import BusType, Message, MessageType
         from dbus_fast.aio import MessageBus
@@ -33,16 +45,21 @@ async def _call(path: str, interface: str, member: str, signature: str = "", bod
     except (OSError, ValueError) as err:
         raise UEBoomConnectionError(f"Cannot reach the system D-Bus: {err}") from err
     try:
-        reply = await bus.call(
-            Message(
-                destination=BLUEZ,
-                path=path,
-                interface=interface,
-                member=member,
-                signature=signature,
-                body=body or [],
+        async with asyncio.timeout(CALL_TIMEOUT):
+            reply = await bus.call(
+                Message(
+                    destination=BLUEZ,
+                    path=path,
+                    interface=interface,
+                    member=member,
+                    signature=signature,
+                    body=body or [],
+                )
             )
-        )
+    except TimeoutError as err:
+        raise UEBoomConnectionError(f"BlueZ {member} timed out") from err
+    except (OSError, EOFError) as err:
+        raise UEBoomConnectionError(f"BlueZ {member} failed: {err}") from err
     finally:
         bus.disconnect()
     if reply.message_type == MessageType.ERROR:

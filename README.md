@@ -11,6 +11,8 @@ It's the protocol library behind the [UE BOOM Home Assistant integration](https:
 
 ## Install
 
+Needs Python 3.14 or newer, whose `socket` module can address Bluetooth LE channels.
+
 ```bash
 pip install https://github.com/milliamp/pyueboom/releases/download/v0.2.0/pyueboom-0.2.0-py3-none-any.whl
 ```
